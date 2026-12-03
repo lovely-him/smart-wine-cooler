@@ -4,8 +4,8 @@
 - backend=rknn：板卡，只测检测（特征模型目前没有 rknn 版本）
 
 用法:
-    python bench.py --backend onnx --det-model <onnx> [--emb-model <onnx>] --images <目录>
-    python bench.py --backend rknn --det-model <rknn> --images <目录>
+    tools/bench/bench.sh --backend onnx --det-model <onnx> [--emb-model <onnx>] --images <目录>
+    tools/bench/bench.sh --backend rknn --det-model <rknn> --images <目录>
 """
 
 import argparse
@@ -20,7 +20,7 @@ except ImportError as exc:
     print(f"[FAIL] 缺少 {exc.name}，请用 tools/.venv 运行", file=sys.stderr)
     sys.exit(1)
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 

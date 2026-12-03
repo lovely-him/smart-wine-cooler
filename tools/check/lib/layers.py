@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """分层依赖自检：数字大的可以 import 数字小的，反过来禁止。
 
-规则见 `docs/impl/代码结构.md` §3。
-
-用法: layers.py <仓库根>
-退出码: 0 通过 / 1 有不许的依赖
+用法: layers.py [--json] <仓库根>
+退出码: 0 通过（--json 时只表示工具跑通）/ 1 有不许的依赖 / 2 参数不对
 """
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -66,21 +65,38 @@ def check(root):
                 continue
             if own is not None and target > own:
                 problems.append(
-                    f"{rel}:{lineno}  层{own} 的 {rel.parts[0]} 反向依赖 层{target} 的 {parts[0]}（{module}）"
+                    {
+                        "file": f"{SERVER}/{rel}",
+                        "line": lineno,
+                        "evidence": f"层{own} 的 {rel.parts[0]} 反向依赖 层{target} 的 {parts[0]}（import {module}）",
+                        "hint": "把这份依赖改成调用方传进来，或把共用部分下沉到更低的层",
+                    }
                 )
             for importer, blocked in FORBIDDEN:
                 if rel.parts[0] == importer and module.startswith(f"server.{blocked}"):
-                    problems.append(f"{rel}:{lineno}  api 不许直接碰库（{module}）")
+                    problems.append(
+                        {
+                            "file": f"{SERVER}/{rel}",
+                            "line": lineno,
+                            "evidence": f"api 直接碰库（import {module}）",
+                            "hint": "数据库访问下沉到 platform，api 只调业务层",
+                        }
+                    )
     return problems
 
 
 def main(argv):
-    if len(argv) != 2:
-        print(__doc__.strip().splitlines()[-3], file=sys.stderr)
+    as_json = "--json" in argv
+    args = [item for item in argv[1:] if item != "--json"]
+    if len(args) != 1:
+        print("用法: layers.py [--json] <仓库根>", file=sys.stderr)
         return 2
-    problems = check(Path(argv[1]))
+    problems = check(Path(args[0]))
+    if as_json:
+        print(json.dumps({"findings": problems}, ensure_ascii=False))
+        return 0
     if problems:
-        print("\n".join(problems), file=sys.stderr)
+        print("\n".join(f"{p['file']}:{p['line']}  {p['evidence']}" for p in problems), file=sys.stderr)
         return 1
     print("  依赖方向全部向内")
     return 0

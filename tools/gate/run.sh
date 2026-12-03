@@ -11,9 +11,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 PY=$ROOT/server/.venv/bin/python
 ENVFILE=$ROOT/tools/deploy/.env
-DETECT=$HERE/detect.py
-EMBED=$HERE/embed.py
-COMPARE=$HERE/compare.py
+DETECT=$HERE/lib/detect.py
+EMBED=$HERE/lib/embed.py
+COMPARE=$HERE/lib/compare.py
 OUTDIR=$ROOT/cache/gate
 REMOTE_IMAGE=/tmp/gate-image.jpg
 REMOTE_OUT=/tmp/gate-out.json
@@ -40,8 +40,9 @@ load_env() {
 collect_images() {
     local dir=$1 limit=$2
     [ -d "$dir" ] || die "图片目录不存在: $dir"
+    # 不能用 head：它读够 N 行就退出，sort 后续的写入撞上 SIGPIPE，pipefail 会把整条管道判成失败
     find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) \
-        | sort | head -n "$limit"
+        | sort | awk -v n="$limit" 'NR <= n'
 }
 
 run_one() {

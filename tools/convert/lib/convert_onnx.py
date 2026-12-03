@@ -4,7 +4,7 @@
 量化（INT8）需要一批校准图，等链路稳定后再单独验证，避免首次门禁混入量化误差。
 
 用法:
-    python convert_onnx.py --onnx <in.onnx> --out <out.rknn> [--target rk3588] [--quant-img <目录>]
+    tools/convert/convert.sh rknn --onnx <in.onnx> --out <out.rknn> [--target rk3588] [--quant-img <目录>]
 """
 
 import argparse
@@ -22,7 +22,7 @@ DEFAULT_TARGET = "rk3588"
 DEFAULT_INPUT = 640
 DEFAULT_INPUT_NAME = "images"
 EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 WORKDIR = os.path.join(ROOT, "cache", "build", "convert")
 CHECK_PREFIX = "check"
 

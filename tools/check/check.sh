@@ -3,7 +3,7 @@
 #   quick    语法、导入与分层自检（秒级，改完就绪跑这个）
 #   docs     文档自检（配置编号对账、功能编号与跨页引用；改 wiki 就跑）
 #   unit     单元测试（server/tests 存在时才真跑）
-#   baseline 接口快照：24 个用例的状态码与响应体与 golden 逐条比对
+#   baseline 接口快照：全部用例的状态码与响应体与 golden 逐条比对
 #   all      quick + docs + unit + baseline
 #
 # 用 server/.venv，可用 PY=... 覆盖
@@ -18,6 +18,8 @@ PKG=$ROOT/server
 TESTS=$PKG/tests
 DOCS=$HERE/lib/docs_links.py
 LAYERS=$HERE/lib/layers.py
+SHAPE=$HERE/lib/scripts_shape.py
+REFS=$HERE/lib/comment_refs.py
 BASELINE=$ROOT/tools/baseline/run.sh
 
 # ── 函数 ──
@@ -61,7 +63,11 @@ if failed:
 print(f"  已导入 {len(names)} 个模块")
 EOF
     log "分层依赖"
-    "$PY" "$LAYERS" "$ROOT" || die "依赖方向不对（规则见 docs/impl/代码结构.md §3）"
+    "$PY" "$LAYERS" "$ROOT" || die "依赖方向不对：下层不许 import 上层（分层表在 docs/impl/代码结构.md）"
+    log "工具目录与脚本形态"
+    "$PY" "$SHAPE" "$ROOT" || die "工具目录或脚本形态不符合规范"
+    log "代码里的文档节号引用"
+    "$PY" "$REFS" "$ROOT" || die "代码里用节号引用了别处文档"
     log "通过"
 }
 

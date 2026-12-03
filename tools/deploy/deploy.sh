@@ -50,8 +50,10 @@ cmd_full() {
 
 # ── main ──
 main() {
-    # shellcheck source=lib/common.sh
-    . "$LIB/common.sh"
+    # shellcheck source=lib/log.sh
+    . "$LIB/log.sh"
+    # shellcheck source=lib/board.sh
+    . "$LIB/board.sh"
     # shellcheck source=lib/contract.sh
     . "$LIB/contract.sh"
     # shellcheck source=lib/sync.sh

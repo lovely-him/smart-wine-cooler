@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """文档自检：配置编号、功能编号、跨页引用。
 
-规则见 `docs/smart-wine-cooler-wiki/00-文档规范.md`：
-- §4 引用写成「页代码 §节号」，页与节必须真实存在
-- §5 配置编号必须与 `server/platform/settings_def.py` 的 `ITEMS` 逐条一致；
-     功能编号被引用就必须被定义，且同一编号只在一页里定义
-
-用法: docs_links.py <仓库根>
-退出码: 0 通过 / 1 不通过
+用法: docs_links.py [--json] <仓库根>
+退出码: 0 通过（--json 时只表示工具跑通）/ 1 不通过 / 2 参数不对
 """
 
+import json
 import re
 import sys
 from collections import Counter
@@ -32,6 +28,18 @@ HEADING_NO = re.compile(r"^#{2,4}\s+(\d+(?:\.\d+)*)[.\s]", re.M)
 
 
 # ── 函数 ──
+def _finding(file: str, line: int, evidence: str, hint: str) -> dict[str, object]:
+    return {"file": file, "line": line, "evidence": evidence, "hint": hint}
+
+
+def _line_of(path: Path, needle: str) -> int:
+    """needle 第一次出现的行号；找不到就退回 1（整页级问题）。"""
+    for number, line in enumerate(read(path).splitlines(), start=1):
+        if needle in line:
+            return number
+    return 1
+
+
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
@@ -46,25 +54,31 @@ def page_files(wiki: Path) -> dict[str, Path]:
     return pages
 
 
-def check_config_ids(root: Path, wiki: Path, failures: list[str]) -> int:
+def check_config_ids(root: Path, wiki: Path) -> tuple[int, list[dict]]:
     """SET 页上的配置编号 === defaults.py 的 ITEMS。"""
     set_page = next(wiki.glob("cross-01-SET-*.md"), None)
     if set_page is None:
-        failures.append("找不到 SET 页（cross-01-SET-*.md）")
-        return 0
+        return 0, [_finding(WIKI_DIR.as_posix(), 1, "找不到 SET 页（cross-01-SET-*.md）", "补上 SET 页")]
     doc_ids = {i for i in ANY_ID.findall(read(set_page)) if i.split("-")[0] in CONFIG_PREFIXES}
     code_ids = set(SETTING_DEF.findall(read(root / DEFAULTS_PY)))
 
-    missing = sorted(code_ids - doc_ids)
-    extra = sorted(doc_ids - code_ids)
-    if missing:
-        failures.append(f"SET 缺编号（代码里有）: {', '.join(missing)}")
-    if extra:
-        failures.append(f"SET 多编号（代码里没有）: {', '.join(extra)}")
-    return len(code_ids)
+    findings = []
+    rel = (WIKI_DIR / set_page.name).as_posix()
+    for item in sorted(code_ids - doc_ids):
+        findings.append(_finding(rel, 1, f"代码里有 {item}，SET 页没有", "在配置总表里补一行，编号保持一致"))
+    for item in sorted(doc_ids - code_ids):
+        findings.append(
+            _finding(
+                rel,
+                _line_of(set_page, item),
+                f"SET 页有 {item}，settings_def.py 里没有",
+                "删掉这一行，或把对应配置项加回 settings_def.py",
+            )
+        )
+    return len(code_ids), findings
 
 
-def check_feature_ids(wiki: Path, failures: list[str]) -> int:
+def check_feature_ids(wiki: Path) -> tuple[int, list[dict]]:
     """功能编号：被引用就必须被定义；同一页里只能有一个小节、一行表格。"""
     pages = page_files(wiki)
     heading_pages: dict[str, set[str]] = {}
@@ -89,52 +103,96 @@ def check_feature_ids(wiki: Path, failures: list[str]) -> int:
             if match.split("-")[0] in FEATURE_PREFIXES:
                 referenced.setdefault(match, set()).add(path.name)
 
+    findings = []
     defined = set(heading_pages) | set(row_pages)
     for item, where in sorted(referenced.items()):
         if item not in defined:
-            failures.append(f"{'、'.join(sorted(where))}: 引用未定义的功能编号 {item}")
+            for name in sorted(where):
+                findings.append(
+                    _finding(
+                        (WIKI_DIR / name).as_posix(),
+                        _line_of(wiki / name, item),
+                        f"引用未定义的功能编号 {item}",
+                        "先在对应页的节标题或表格里定义它，再引用",
+                    )
+                )
     for item in sorted(defined):
         where = heading_pages.get(item, set()) | row_pages.get(item, set())
         if len(where) > 1:
-            failures.append(f"功能编号 {item} 在 {'、'.join(sorted(where))} 重复定义")
-        elif headings[item] > 1:
-            failures.append(f"功能编号 {item} 在 {next(iter(where))} 有两个小节")
-        elif rows[item] > 1:
-            failures.append(f"功能编号 {item} 在 {next(iter(where))} 有两行表格")
-    return len(defined)
+            codes = sorted(where)
+            findings.append(
+                _finding(
+                    (WIKI_DIR / pages[codes[0]].name).as_posix(),
+                    _line_of(pages[codes[0]], item),
+                    f"功能编号 {item} 在 {'、'.join(codes)} 重复定义",
+                    "一个编号只在一页里定义，另一页改成引用",
+                )
+            )
+        elif headings[item] > 1 or rows[item] > 1:
+            code = next(iter(where))
+            kind = "小节" if headings[item] > 1 else "表格行"
+            findings.append(
+                _finding(
+                    (WIKI_DIR / pages[code].name).as_posix(),
+                    _line_of(pages[code], item),
+                    f"功能编号 {item} 在 {code} 有多个{kind}",
+                    "合并成一个定义位置",
+                )
+            )
+    return len(defined), findings
 
 
-def check_section_refs(wiki: Path, failures: list[str]) -> int:
+def check_section_refs(wiki: Path) -> tuple[int, list[dict]]:
     """`CODE §N` 与 `§N.M` 必须指向存在的节。"""
     pages = page_files(wiki)
     sections = {code: set(HEADING_NO.findall(read(path))) for code, path in pages.items()}
 
     total = 0
+    findings = []
     for path in sorted(wiki.glob("*.md")):
         for code, number in SECTION_REF.findall(read(path)):
             total += 1
             if code not in pages:
-                failures.append(f"{path.name}: 未知页 {code}")
+                findings.append(
+                    _finding(
+                        (WIKI_DIR / path.name).as_posix(),
+                        _line_of(path, f"{code} §{number}"),
+                        f"引用了不存在的页 {code}",
+                        "页代码看文件名中段，写错的改成真实页代码",
+                    )
+                )
             elif number not in sections[code]:
-                failures.append(f"{path.name}: {code} §{number} 不存在")
-    return total
+                findings.append(
+                    _finding(
+                        (WIKI_DIR / path.name).as_posix(),
+                        _line_of(path, f"{code} §{number}"),
+                        f"{code} 里没有 §{number}",
+                        "改成真实存在的节号，或在目标页补上这一节",
+                    )
+                )
+    return total, findings
 
 
 def main() -> int:
-    root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd()
+    as_json = "--json" in sys.argv
+    args = [item for item in sys.argv[1:] if item != "--json"]
+    root = Path(args[0]).resolve() if args else Path.cwd()
     wiki = root / WIKI_DIR
     if not wiki.is_dir():
         print(f"[fail]  找不到 {wiki}", file=sys.stderr)
-        return 1
+        return 2
 
-    failures: list[str] = []
-    configs = check_config_ids(root, wiki, failures)
-    features = check_feature_ids(wiki, failures)
-    refs = check_section_refs(wiki, failures)
+    configs, config_findings = check_config_ids(root, wiki)
+    features, feature_findings = check_feature_ids(wiki)
+    refs, ref_findings = check_section_refs(wiki)
+    findings = config_findings + feature_findings + ref_findings
 
-    if failures:
-        for item in failures:
-            print(f"[fail]  {item}", file=sys.stderr)
+    if as_json:
+        print(json.dumps({"findings": findings}, ensure_ascii=False))
+        return 0
+    if findings:
+        for item in findings:
+            print(f"[fail]  {item['file']}:{item['line']}  {item['evidence']}", file=sys.stderr)
         return 1
     print(f"  配置编号 {configs} 项、功能编号 {features} 项、跨页引用 {refs} 处，全部对得上")
     return 0

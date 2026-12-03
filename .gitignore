@@ -31,5 +31,8 @@ docs/smart-wine-cooler-wiki
 # 本地技能
 .github/skills/
 
+# 规范审查报告
+.audit/
+
 # 前端构建产物（宿主机构建后自动生成）
 frontend/dist-standalone/

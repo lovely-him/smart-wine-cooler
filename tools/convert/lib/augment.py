@@ -4,7 +4,7 @@
 不需要模拟姿态；几何变换会引入黑边，反而污染统计。
 
 用法:
-    python augment.py --images <源目录> --pick 1,3,5,7,9 --out <输出目录> [--per-image 10]
+    tools/convert/convert.sh augment --images <源目录> --pick 1,3,5,7,9 --out <输出目录> [--per-image 10]
 """
 
 import argparse

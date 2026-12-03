@@ -1,9 +1,5 @@
 # 由 deploy.sh 加载，不单独执行
 
-log()  { printf '[deploy] %s\n' "$*"; }
-warn() { printf '[warn]   %s\n' "$*" >&2; }
-die()  { printf '[fail]   %s\n' "$*" >&2; exit 1; }
-
 load_env() {
     local f=$HERE/.env
     [ -f "$f" ] || die "缺少配置 $f —— 先复制 .env.example 为 .env 并填写"

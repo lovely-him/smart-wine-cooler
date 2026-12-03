@@ -6,7 +6,7 @@
 - **产品怎么设计**：`docs/smart-wine-cooler-wiki/`（独立仓库，不入库）
 - **代码怎么组织**：[`docs/impl/代码地图.md`](docs/impl/代码地图.md)、[`docs/impl/代码结构.md`](docs/impl/代码结构.md)
 - **选型与实现约定**：[`docs/impl/`](docs/impl/)
-- **约束清单**：[`CLAUDE.md`](CLAUDE.md)
+- **约束清单**：[`CONVENTIONS.md`](CONVENTIONS.md)
 
 ## 目录
 
@@ -16,11 +16,11 @@
 | `frontend/` | 网页客户端（子模块，跟踪 `wine-cooler` 分支，只在宿主机构建） |
 | `tools/deploy/` | 部署：导出契约、构建前端、同步到板子、装 systemd unit |
 | `tools/check/` | 回归入口：语法与导入自检、分层依赖、文档编号对账、单元测试 |
-| `tools/baseline/` | 接口回归快照：24 个用例的状态码与响应体与 `golden.json` 逐条比对 |
+| `tools/baseline/` | 接口回归快照：全部用例的状态码与响应体与 `golden.json` 逐条比对 |
 | `.githooks/` | 提交前自动跑全量检查（装一次：`git config core.hooksPath .githooks`） |
-| `tools/convert/` | 模型转换（导出 ONNX / 转 rknn） |
-| `tools/bench/` | 板端与宿主机性能基准 |
-| `tools/gate/` | 两端一致性回归（同一张图在 onnx 与 rknn 上结果一致） |
+| `tools/convert/` | 模型准备：`convert.sh augment` 造校准图、`convert.sh rknn` 转板端模型 |
+| `tools/bench/` | 板端与宿主机性能基准：`bench.sh` |
+| `tools/gate/` | 两端一致性回归：`run.sh` 同一张图在 onnx 与 rknn 上结果一致 |
 | `models/` | 宿主机推理用的 onnx 模型（不入库） |
 | `vendor/models/` | 板端推理用的 rknn 模型（不入库） |
 | `docs/` | 知识库：产品设计（wiki）与实现约定（`docs/impl/`） |
