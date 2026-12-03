@@ -17,6 +17,7 @@ load_env() {
     : "${BOARD_DIR:?deploy/.env 里 BOARD_DIR 为空}"
     : "${SERVICE_NAME:?tools/deploy/.env 里 SERVICE_NAME 为空}"
     : "${SERVICE_MODULE:?tools/deploy/.env 里 SERVICE_MODULE 为空}"
+    : "${BOARD_ROOT_USER:=root}"
 
     SSH_TARGET=$BOARD_USER@$BOARD_HOST
     SERVICE_CMD="$BOARD_PYTHON -m $SERVICE_MODULE"

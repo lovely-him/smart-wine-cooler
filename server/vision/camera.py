@@ -3,7 +3,7 @@
 一次开流读多帧比"每帧起一次进程"省得多。`skip` 丢掉开流后的头几帧——UVC 刚
 开流那几张往往是全黑或曝光未收敛的。
 
-`device` 必须写 `/dev/v4l/by-id/...-video-index0`：USB 摄像头节点号会随重启/插拔
+`device` 必须写 `/dev/v4l/by-path/...-video-index0`：USB 摄像头节点号会随重启/插拔
 变化，写死 `/dev/videoNN` 在重启后很可能指到 metadata 节点——能打开却永远不出帧，
 现象是开流一直不返回。
 """
@@ -20,12 +20,14 @@ CHECK_TIMEOUT = 5
 GRAB_TIMEOUT = 5
 SOI = b"\xff\xd8"
 EOI = b"\xff\xd9"
+FORMAT_RE = re.compile(r"\[\d+\]:\s*'(\w{4})'")
+SIZE_RE = re.compile(r"Size:\s*Discrete\s+(\d+)x(\d+)")
 
 
-def list_formats(device):
+def _run_v4l2ctl(device, extra):
     try:
         result = subprocess.run(
-            ["v4l2-ctl", "-d", device, "--list-formats"],
+            ["v4l2-ctl", "-d", device, *extra],
             capture_output=True,
             timeout=CHECK_TIMEOUT,
         )
@@ -34,7 +36,34 @@ def list_formats(device):
     text = (result.stdout + result.stderr).decode("utf-8", "ignore")
     if result.returncode != 0:
         raise RuntimeError(f"打不开摄像头 {device}: {text.strip()[:160]}")
-    return re.findall(r"'(\w{4})'", text)
+    return text
+
+
+def list_formats(device):
+    return re.findall(r"'(\w{4})'", _run_v4l2ctl(device, ["--list-formats"]))
+
+
+def list_sizes(device, pixel_format="MJPG"):
+    """这台设备在指定格式下能出的分辨率，供设置页选采样分辨率。
+
+    格式与分辨率是一对：同一台相机 MJPG 能出 4K、YUYV 可能只到 720p，所以只能
+    按格式分别枚举。"""
+    text = _run_v4l2ctl(device, ["--list-formats-ext"])
+    sizes = []
+    current = None
+    for line in text.splitlines():
+        found = FORMAT_RE.search(line)
+        if found:
+            current = found.group(1)
+            continue
+        if current != pixel_format:
+            continue
+        size = SIZE_RE.search(line)
+        if size:
+            pair = (int(size.group(1)), int(size.group(2)))
+            if pair not in sizes:
+                sizes.append(pair)
+    return sorted(sizes)
 
 
 def split_jpeg(data):

@@ -254,11 +254,19 @@ class SaveSettingsResult(Model):
 class CameraOut(Model):
     path: str
     label: str
-    online: bool = True
 
 
 class CameraListOut(Model):
     cameras: list[CameraOut] = []
+
+
+class CameraSize(Model):
+    width: int
+    height: int
+
+
+class CameraSizesOut(Model):
+    sizes: list[CameraSize] = []
 
 
 class LayerOut(Model):
@@ -275,6 +283,8 @@ __all__ = [
     "Box",
     "CameraListOut",
     "CameraOut",
+    "CameraSize",
+    "CameraSizesOut",
     "CameraStatus",
     "Category",
     "CategoryRef",

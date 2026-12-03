@@ -6,8 +6,9 @@
 from server.platform import logs
 from server.platform import network
 from server.vision.devices import list_cameras
+from server.vision.camera import list_sizes
 
-from server.kernel.errors import BadRequest, Forbidden, ServerError
+from server.kernel.errors import BadRequest, Forbidden, ServerError, Unavailable
 
 
 class SettingsService:
@@ -59,6 +60,13 @@ class SettingsService:
 
     def cameras(self):
         return {"cameras": list_cameras()}
+
+    def camera_sizes(self, device):
+        try:
+            sizes = list_sizes(device)
+        except RuntimeError as exc:
+            raise Unavailable(str(exc)) from exc
+        return {"sizes": [{"width": w, "height": h} for w, h in sizes]}
 
     def layers(self):
         return {

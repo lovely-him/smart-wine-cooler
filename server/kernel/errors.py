@@ -28,5 +28,9 @@ class Conflict(ServiceError):
     status = 409
 
 
+class Unavailable(ServiceError):
+    status = 503
+
+
 class ServerError(ServiceError):
     status = 500

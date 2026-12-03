@@ -16,40 +16,43 @@ from server.vision import calibrate, lens
 from server.vision.camera import V4l2Camera
 
 CACHE_SECONDS = 60.0
-JPEG_QUALITY = 88
+JPEG_QUALITY = 82
 WARMUP_SKIP = 12
 LIGHT_SETTLE = 0.4
-CANVAS_QUALITY = 82
+CANVAS_MEMORY_SHARE = 0.6
 
 
-class PreviewRequest(BaseModel):
-    id: str
+class LensGeometry(BaseModel):
+    """一台摄像头的几何参数：画布、标定、出图都按这一套算。"""
+
     width: int = 1280
     height: int = 720
+    rotate: int = 0
     fov: float = 0
     k1: float = 0
     k2: float = 0
     k3: float = 0
     k4: float = 0
-    pan_x: float = Field(0, alias="panX")
-    pan_y: float = Field(0, alias="panY")
-    zoom: float = 4
-    rotate: int = 0
-    mode: str = "crop"
+    pitch: float = 0
+    yaw: float = 0
+    roll: float = 0
+
+
+class PreviewRequest(LensGeometry):
+    id: str
     refresh: bool = False
 
-    model_config = {"populate_by_name": True}
 
-
-class CalibrateRequest(BaseModel):
+class CalibrateRequest(LensGeometry):
     """`lines` 里的坐标是「整体范围」图上的像素，左上角为原点。"""
 
-    width: int = 1280
-    height: int = 720
-    rotate: int = 0
-    fov: float = 0
-    k1: float = 0
     lines: list[list[list[float]]] = []
+
+
+class CalibrateTiltRequest(LensGeometry):
+    """`points` 里的坐标是「整体范围」图上的像素，左上角为原点。"""
+
+    points: list[list[float]] = []
 
 
 _lock = threading.Lock()
@@ -87,24 +90,65 @@ def _frame(request, hardware, is_observing):
         return frame
 
 
+def _available_bytes():
+    try:
+        with open("/proc/meminfo", encoding="ascii") as info:
+            for line in info:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _check_canvas_memory(width, height):
+    need = lens.canvas_bytes(width, height)
+    room = int(_available_bytes() * CANVAS_MEMORY_SHARE)
+    if room and need > room:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"这个采样分辨率下画布要 {need // 2**20} MB，"
+                f"板子只剩 {room // 2**20} MB 可用，请调低采样或输出"
+            ),
+        )
+
+
+def _frame_size(request):
+    """转 90° 时画布的宽高互换。"""
+    if request.rotate % 180 != 0:
+        return request.height, request.width
+    return request.width, request.height
+
+
+def _frontal(request, points, frame_w, frame_h):
+    """画布像素 → 正视图坐标。"""
+    return lens.from_canvas(
+        points,
+        frame_w,
+        frame_h,
+        request.fov,
+        (request.k1, request.k2, request.k3, request.k4),
+        request.pitch,
+        request.yaw,
+        request.roll,
+    )
+
+
 def _render(request, frame):
-    """先转安装方向，再去畸变——和采集流程同一条流水线。"""
+    """先转安装方向，再画整张画布——和采集流程同一条流水线。"""
     if request.rotate:
         frame = frame.rotate(request.rotate, expand=True)
-    if request.mode == "canvas":
-        return lens.overview(
-            frame, request.fov, request.k1, request.k2, request.k3, request.k4
-        )
-    return lens.undistort(
+    return lens.overview(
         frame,
         request.fov,
         request.k1,
         request.k2,
         request.k3,
         request.k4,
-        request.pan_x,
-        request.pan_y,
-        request.zoom,
+        request.pitch,
+        request.yaw,
+        request.roll,
     )
 
 
@@ -113,14 +157,14 @@ def build_preview_router(hardware, is_observing):
 
     @router.post("/api/cameras/preview")
     def preview(request: PreviewRequest):
+        _check_canvas_memory(request.width, request.height)
         try:
             image = _render(request, _frame(request, hardware, is_observing))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"取不到画面: {exc}") from exc
 
         buffer = io.BytesIO()
-        quality = CANVAS_QUALITY if request.mode == "canvas" else JPEG_QUALITY
-        image.save(buffer, "JPEG", quality=quality)
+        image.save(buffer, "JPEG", quality=JPEG_QUALITY)
         return Response(
             content=buffer.getvalue(),
             media_type="image/jpeg",
@@ -129,18 +173,27 @@ def build_preview_router(hardware, is_observing):
 
     @router.post("/api/cameras/calibrate")
     def calibrate_lens(request: CalibrateRequest):
-        swapped = request.rotate % 180 != 0
-        frame_w = request.height if swapped else request.width
-        frame_h = request.width if swapped else request.height
-        half_w = frame_w * lens.CANVAS_SCALE / 2.0
-        half_h = frame_h * lens.CANVAS_SCALE / 2.0
-
-        lines = []
-        for line in request.lines:
-            lines.append([(float(x) - half_w, float(y) - half_h) for x, y in line])
+        frame_w, frame_h = _frame_size(request)
+        lines = [_frontal(request, line, frame_w, frame_h) for line in request.lines]
 
         try:
             return calibrate.solve(lines, frame_w, frame_h, request.fov, request.k1)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/api/cameras/calibrate-tilt")
+    def calibrate_tilt(request: CalibrateTiltRequest):
+        frame_w, frame_h = _frame_size(request)
+        points = _frontal(request, request.points, frame_w, frame_h)
+
+        try:
+            return calibrate.solve_tilt(
+                points,
+                frame_w,
+                frame_h,
+                request.fov,
+                (request.pitch, request.yaw, request.roll),
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

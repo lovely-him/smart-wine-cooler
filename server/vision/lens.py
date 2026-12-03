@@ -1,7 +1,10 @@
-"""镜头几何：先去畸变，再按安装方向旋转。
+"""镜头几何：先去畸变，再按安装方向旋转，最后换到柜面的正视方向。
 
 去畸变是从「理想图」反查「畸变图」的位置，所以不需要迭代求解：
-输出像素 → 理想方向 → 等距投影落点 → 源坐标。
+输出像素 → 正视方向 → 转回相机方向 → 等距投影落点 → 源坐标。
+
+透视必须在畸变之后：畸变的圆心是光轴，而透视会把光轴挪出画面中心。
+但反查时两步可以合成一次重采样——旋转只是换参照系，不改变射线与光轴的夹角。
 
 超广角镜头矫正后视野必然变窄：针孔投影 r = f·tanθ 在 θ 接近 90° 时发散，
 源图边缘的方向在矫正后会被推到极远处，永远塞不进一张固定尺寸的图里。
@@ -14,9 +17,16 @@ pan 的可移动范围按一块 4 倍于采集分辨率的画布算：画布保�
 import numpy as np
 from PIL import Image
 
+from server.platform.layers import CANVAS_SCALE, MAX_FOV
+
 ROWS_PER_BLOCK = 128
-CANVAS_SCALE = 4.0
-OVERVIEW_WIDTH = 640
+
+
+def _checked_fov(fov):
+    value = float(fov or 0)
+    if value < 0 or value > MAX_FOV:
+        raise ValueError(f"视角必须在 0–{MAX_FOV:.0f} 度之间，实际 {value}")
+    return value
 
 
 def focal(width, height, fov):
@@ -24,82 +34,230 @@ def focal(width, height, fov):
     return (float(np.hypot(width, height)) / 2.0) / (float(np.radians(fov)) / 2.0)
 
 
-def undistort(img, fov, k1=0.0, k2=0.0, k3=0.0, k4=0.0, pan_x=0.0, pan_y=0.0, zoom=4.0):
-    """把等距投影的广角画面拉成针孔投影，输出尺寸与输入相同。
+def tilt_matrix(pitch, yaw, roll):
+    """三个角合成「正视系 → 相机系」的旋转；全为 0 时返回 None。
 
-    `zoom` 是取景框在画布上占的比例倒数：4 表示框占画布 1/4（1:1 采样，最清晰），
-    1 表示框占满画布（视野最广，但输出要把 4 倍范围塞进同样多的像素，很糊）。
+    正值含义：俯仰是抬头，偏航是镜筒朝右，滚转是画面向右倒。
     """
-    if not fov or float(fov) <= 0:
+    p, y, r = float(pitch or 0), float(yaw or 0), float(roll or 0)
+    if not (p or y or r):
+        return None
+    p, y, r = np.radians(p), np.radians(y), np.radians(r)
+    rx = np.array(
+        [[1.0, 0.0, 0.0], [0.0, np.cos(p), -np.sin(p)], [0.0, np.sin(p), np.cos(p)]],
+        dtype=np.float32,
+    )
+    ry = np.array(
+        [[np.cos(y), 0.0, np.sin(y)], [0.0, 1.0, 0.0], [-np.sin(y), 0.0, np.cos(y)]],
+        dtype=np.float32,
+    )
+    rz = np.array(
+        [[np.cos(r), -np.sin(r), 0.0], [np.sin(r), np.cos(r), 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float32,
+    )
+    return rz @ ry @ rx
+
+
+def _to_camera(x, y, rot):
+    """正视系方向 → 相机系方向，结果仍落在 z=1 平面上。"""
+    e0 = rot[0, 0] * x + rot[0, 1] * y + rot[0, 2]
+    e1 = rot[1, 0] * x + rot[1, 1] * y + rot[1, 2]
+    e2 = rot[2, 0] * x + rot[2, 1] * y + rot[2, 2]
+    return e0 / e2, e1 / e2
+
+
+def theta_at(theta_d, coeffs):
+    """由等距投影的角解出真实入射角；系数全 0 时两者相等。"""
+    k1, k2, k3, k4 = coeffs
+    if not (k1 or k2 or k3 or k4):
+        return theta_d
+    theta = float(theta_d)
+    for _ in range(24):
+        t2 = theta * theta
+        value = theta * (1.0 + k1 * t2 + k2 * t2**2 + k3 * t2**3 + k4 * t2**4) - theta_d
+        slope = 1.0 + 3.0 * k1 * t2 + 5.0 * k2 * t2**2 + 7.0 * k3 * t2**3 + 9.0 * k4 * t2**4
+        if abs(slope) < 1e-9:
+            break
+        theta -= value / slope
+    return theta
+
+
+def _frontal(dx, dy, f, coeffs, matrix):
+    """源图坐标（相对中心）→ 正视图坐标；落在正视图平面之后返回 None。"""
+    radius = float(np.hypot(dx, dy))
+    theta = theta_at(radius / f, coeffs) if radius > 1e-9 else 0.0
+    scale = float(np.tan(theta)) / radius if radius > 1e-9 else 0.0
+    e = matrix @ np.array([dx * scale, dy * scale, 1.0])
+    if not np.isfinite(e[2]) or e[2] <= 1e-9:
+        return None
+    return float(f * e[0] / e[2]), float(f * e[1] / e[2])
+
+
+def canvas_offset(width, height, fov, coeffs, pitch, yaw, roll):
+    """画布窗口往哪偏：源图四条边中点投到正视图后的包围盒中心。
+
+    取四边中点而不是四角：四角最容易顶到地平线，拿它算包围盒会把画布甩飞。
+    """
+    matrix = tilt_matrix(pitch, yaw, roll)
+    if matrix is None or not fov:
+        return 0.0, 0.0
+    matrix = matrix.astype(np.float64)
+    f = focal(width, height, fov)
+    half_w, half_h = width / 2.0, height / 2.0
+    anchors = ((0.0, -half_h), (0.0, half_h), (-half_w, 0.0), (half_w, 0.0))
+    points = [p for p in (_frontal(x, y, f, coeffs, matrix) for x, y in anchors) if p]
+    if len(points) < 2:
+        return 0.0, 0.0
+    us = [p[0] for p in points]
+    vs = [p[1] for p in points]
+    return (min(us) + max(us)) / 2.0, (min(vs) + max(vs)) / 2.0
+
+
+def from_canvas(points, width, height, fov, coeffs, pitch, yaw, roll):
+    """画布像素（左上角为原点）→ 正视图坐标。"""
+    offset_x, offset_y = canvas_offset(width, height, fov, coeffs, pitch, yaw, roll)
+    half_w = width * CANVAS_SCALE / 2.0
+    half_h = height * CANVAS_SCALE / 2.0
+    return [
+        (float(x) - half_w + offset_x, float(y) - half_h + offset_y) for x, y in points
+    ]
+
+
+def undistort(
+    img,
+    fov,
+    k1=0.0,
+    k2=0.0,
+    k3=0.0,
+    k4=0.0,
+    pan_x=0.0,
+    pan_y=0.0,
+    scale=1.0,
+    pitch=0.0,
+    yaw=0.0,
+    roll=0.0,
+    size=None,
+):
+    """把等距投影的广角画面拉成针孔投影，再换到柜面的正视方向。
+
+    `size` 是输出尺寸，默认与输入相同。取景框的宽 = 输出宽 × `scale`，高 = 输出高
+    × `scale`——框的比例天然等于输出的比例，所以输出比例可以随便选，图不会被拉伸。
+
+    `fov` 为 0 表示不做矫正，取景框照常工作：框里就是源图上一块原样的矩形。
+    `scale` 1 表示输出像素按画布坐标一格一格走，即不额外放大。上限是框铺满画布，
+    由调用方保证。
+    """
+    width, height = img.size
+    out_w, out_h = size or (width, height)
+    fov = _checked_fov(fov)
+    scale = float(scale or 0)
+    if scale <= 0:
+        scale = 1.0
+    matrix = tilt_matrix(pitch, yaw, roll) if fov else None
+    if (
+        not fov
+        and (out_w, out_h) == (width, height)
+        and scale == 1.0
+        and not pan_x
+        and not pan_y
+    ):
         return img
 
     src = np.asarray(img.convert("RGB"), dtype=np.float32)
-    height, width = src.shape[:2]
     canvas_w = width * CANVAS_SCALE
     canvas_h = height * CANVAS_SCALE
-    span = CANVAS_SCALE / max(1.0, min(CANVAS_SCALE, float(zoom)))
-    span_w = width * span
-    span_h = height * span
+    span_w = float(out_w) * scale
+    span_h = float(out_h) * scale
+    offset_x, offset_y = canvas_offset(
+        width, height, fov, (k1, k2, k3, k4), pitch, yaw, roll
+    )
     warped = _warp(
         src,
-        focal(width, height, float(fov)),
+        focal(width, height, fov) if fov else None,
         (k1, k2, k3, k4),
         (
-            float(pan_x) * (canvas_w - span_w) / 2.0,
-            float(pan_y) * (canvas_h - span_h) / 2.0,
+            offset_x + float(pan_x) * max(0.0, canvas_w - span_w) / 2.0,
+            offset_y + float(pan_y) * max(0.0, canvas_h - span_h) / 2.0,
         ),
         span_w,
-        width,
-        height,
+        out_w,
+        out_h,
+        None if matrix is None else np.linalg.inv(matrix).astype(np.float32),
     )
     return _to_image(warped)
 
 
-def overview(img, fov, k1=0.0, k2=0.0, k3=0.0, k4=0.0):
-    """完整矫正画布，按 1:1 像素生成，不缩放。"""
-    src = np.asarray(img.convert("RGB"), dtype=np.float32)
-    height, width = src.shape[:2]
-    if not fov or float(fov) <= 0:
-        return _to_image(src)
+def overview(img, fov, k1=0.0, k2=0.0, k3=0.0, k4=0.0, pitch=0.0, yaw=0.0, roll=0.0):
+    """完整矫正画布：输出恒为源图的 4 倍，坐标以源像素为单位。
 
+    标定点线用的就是这张图，坐标系与参数无关：`fov=0` 时源图原样画在正中（占
+    1/4 宽高），其它参数下源图按投影落在画布相应位置，画布尺寸不变。
+    """
+    fov = _checked_fov(fov)
+    width, height = img.size
+    out_w = int(width * CANVAS_SCALE)
+    out_h = int(height * CANVAS_SCALE)
+
+    if not fov:
+        canvas = np.zeros((out_h, out_w, 3), dtype=np.uint8)
+        top = (out_h - height) // 2
+        left = (out_w - width) // 2
+        canvas[top : top + height, left : left + width] = np.asarray(
+            img.convert("RGB"), dtype=np.uint8
+        )
+        return _to_image(canvas)
+
+    matrix = tilt_matrix(pitch, yaw, roll)
+    offset_x, offset_y = canvas_offset(
+        width, height, fov, (k1, k2, k3, k4), pitch, yaw, roll
+    )
+    src = np.asarray(img.convert("RGB"), dtype=np.float32)
     return _to_image(
         _warp(
             src,
-            focal(width, height, float(fov)),
+            focal(width, height, fov),
             (k1, k2, k3, k4),
-            (0.0, 0.0),
+            (offset_x, offset_y),
             float(width) * CANVAS_SCALE,
-            int(width * CANVAS_SCALE),
-            int(height * CANVAS_SCALE),
+            out_w,
+            out_h,
+            None if matrix is None else np.linalg.inv(matrix).astype(np.float32),
         )
     )
 
 
-def _warp(src, f, coeffs, center, span_w, out_w, out_h):
+def _warp(src, f, coeffs, center, span_w, out_w, out_h, rot=None):
     """把源图重采样成 out_w×out_h。
 
     `center` 是输出中心在源图坐标系里相对画面中心的偏移，
     `span_w` 是输出宽度覆盖源图多少像素——两者一起决定「看哪、看多大」。
+    `f` 为空表示不做投影换算（视角填 0），框就是源图上原样的一块矩形。
+    `rot` 是「正视系 → 相机系」的逆旋转（行向量按 np.float32 算）。
     """
     k1, k2, k3, k4 = coeffs
     cx, cy = src.shape[1] / 2.0, src.shape[0] / 2.0
     step = span_w / out_w
     xs = (np.arange(out_w, dtype=np.float32) - out_w / 2.0) * step + center[0]
     ys = (np.arange(out_h, dtype=np.float32) - out_h / 2.0) * step + center[1]
-    out = np.zeros((out_h, out_w, src.shape[2]), dtype=np.float32)
+    out = np.zeros((out_h, out_w, src.shape[2]), dtype=np.uint8)
 
     for start in range(0, out_h, ROWS_PER_BLOCK):
         stop = min(start + ROWS_PER_BLOCK, out_h)
-        x = xs[None, :] / f
-        y = ys[start:stop, None] / f
-        r = np.hypot(x, y)
-        theta = np.arctan(r)
-        t2 = theta * theta
-        theta_d = theta * (1.0 + k1 * t2 + k2 * t2**2 + k3 * t2**3 + k4 * t2**4)
-        shrink = np.where(r > 1e-6, theta_d / np.maximum(r, 1e-6), 1.0)
-        out[start:stop] = _sample(
-            src, cx + xs[None, :] * shrink, cy + ys[start:stop, None] * shrink
-        )
+        map_x = cx + xs[None, :]
+        map_y = cy + ys[start:stop, None]
+        if f:
+            x = xs[None, :] / np.float32(f)
+            y = ys[start:stop, None] / np.float32(f)
+            if rot is not None:
+                x, y = _to_camera(x, y, rot)
+            r = np.hypot(x, y)
+            theta = np.arctan(r)
+            t2 = theta * theta
+            theta_d = theta * (1.0 + k1 * t2 + k2 * t2**2 + k3 * t2**3 + k4 * t2**4)
+            shrink = np.where(r > 1e-6, theta_d / np.maximum(r, 1e-6), 1.0)
+            map_x = cx + x * np.float32(f) * shrink
+            map_y = cy + y * np.float32(f) * shrink
+        out[start:stop] = np.clip(_sample(src, map_x, map_y), 0, 255).astype(np.uint8)
     return out
 
 
@@ -124,7 +282,12 @@ def _sample(src, map_x, map_y):
 
 
 def _to_image(arr):
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
+    return Image.fromarray(arr, "RGB")
+
+
+def canvas_bytes(width, height):
+    """画一幅画布要多少字节：宽高各放大 CANVAS_SCALE 倍的 RGB。"""
+    return int(width * height * CANVAS_SCALE * CANVAS_SCALE) * 3
 
 
 def fix(img, cfg):
@@ -136,6 +299,12 @@ def fix(img, cfg):
     rotate = int(cfg.get("rotate") or 0)
     if rotate:
         img = img.rotate(rotate, expand=True)
+
+    out_w = int(cfg.get("out_w") or 0)
+    out_h = int(cfg.get("out_h") or 0)
+    if out_w > 0 and out_h > 0 and rotate % 180:
+        out_w, out_h = out_h, out_w
+    size = (out_w, out_h) if out_w > 0 and out_h > 0 else None
     return undistort(
         img,
         cfg.get("fov") or 0,
@@ -145,5 +314,9 @@ def fix(img, cfg):
         cfg.get("k4") or 0,
         cfg.get("pan_x") or 0,
         cfg.get("pan_y") or 0,
-        cfg.get("zoom") or 4,
+        cfg.get("scale") or 1,
+        cfg.get("pitch") or 0,
+        cfg.get("yaw") or 0,
+        cfg.get("roll") or 0,
+        size=size,
     )

@@ -52,6 +52,8 @@ class CapturePlan:
         cfg = {key: self._config.get(f"judge.{key}") for key in STABILITY_KEYS}
         cfg["grab_batch"] = int(self._config.get("cam.batch"))
         cfg["rotate"] = camera.rotate
+        cfg["out_w"] = camera.out_width
+        cfg["out_h"] = camera.out_height
         cfg["fov"] = camera.fov
         cfg["k1"] = camera.k1
         cfg["k2"] = camera.k2
@@ -59,5 +61,8 @@ class CapturePlan:
         cfg["k4"] = camera.k4
         cfg["pan_x"] = camera.pan_x
         cfg["pan_y"] = camera.pan_y
-        cfg["zoom"] = camera.zoom
+        cfg["scale"] = camera.scale
+        cfg["pitch"] = camera.pitch
+        cfg["yaw"] = camera.yaw
+        cfg["roll"] = camera.roll
         return cfg

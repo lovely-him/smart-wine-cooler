@@ -10,7 +10,8 @@
 #   status              看开机启动、运行状态与端口
 #   logs [N]            看 journal 日志，默认 60 行
 #   run                 板子前台跑一次（不装 unit 时的调试入口）
-#   exec <cmd>          在板子上执行命令
+#   exec <cmd>          在板子上以普通用户执行命令
+#   root-exec <cmd>     在板子上以 root 执行命令（提权诊断用）
 #   full                check + contract + sync + deps + install-service + restart + status
 #
 # 本机配置写在 tools/deploy/.env，模板见 tools/deploy/.env.example
@@ -31,6 +32,11 @@ usage() {
 cmd_exec() {
     [ $# -gt 0 ] || die "exec 需要一条命令"
     rsh "$@"
+}
+
+cmd_root_exec() {
+    [ $# -gt 0 ] || die "root-exec 需要一条命令"
+    rroot "$@"
 }
 
 cmd_full() {
@@ -77,6 +83,7 @@ main() {
         logs)              cmd_logs "$@" ;;
         run)               cmd_run ;;
         exec)              cmd_exec "$@" ;;
+        root-exec)         cmd_root_exec "$@" ;;
         full)              cmd_full ;;
         *)                 die "未知子命令: $sub（用 --help 看用法）" ;;
     esac

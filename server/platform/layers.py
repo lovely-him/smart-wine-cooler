@@ -10,9 +10,13 @@ from dataclasses import dataclass
 
 from . import bootstrap
 
-MAX_LAYERS = 6
 BACKENDS = ("v4l2", "image_dir")
 ANGLES = (0, 90, 180, 270)
+CANVAS_SCALE = 4.0
+MAX_FOV = 180.0
+MAX_PITCH = 70.0
+MAX_YAW = 70.0
+MAX_ROLL = 30.0
 
 
 @dataclass(frozen=True)
@@ -24,6 +28,8 @@ class CameraConfig:
     height: int
     rotate: int
     directory: str = ""
+    out_width: int = 0
+    out_height: int = 0
     fov: float = 0.0
     k1: float = 0.0
     k2: float = 0.0
@@ -31,7 +37,10 @@ class CameraConfig:
     k4: float = 0.0
     pan_x: float = 0.0
     pan_y: float = 0.0
-    zoom: float = 4.0
+    scale: float = 1.0
+    pitch: float = 0.0
+    yaw: float = 0.0
+    roll: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -64,6 +73,8 @@ def dump_cameras(cameras):
                 "height": camera.height,
                 "rotate": camera.rotate,
                 "dir": camera.directory,
+                "outWidth": camera.out_width,
+                "outHeight": camera.out_height,
                 "fov": camera.fov,
                 "k1": camera.k1,
                 "k2": camera.k2,
@@ -71,7 +82,10 @@ def dump_cameras(cameras):
                 "k4": camera.k4,
                 "panX": camera.pan_x,
                 "panY": camera.pan_y,
-                "zoom": camera.zoom,
+                "scale": camera.scale,
+                "pitch": camera.pitch,
+                "yaw": camera.yaw,
+                "roll": camera.roll,
             }
             for camera in cameras
         ],
@@ -118,15 +132,24 @@ def parse_cameras(raw):
         backend = str(item.get("backend") or "v4l2")
         if backend not in BACKENDS:
             raise ValueError(f"未知采集后端: {backend}")
+        width = _positive(item.get("width"), bootstrap.CAMERA_WIDTH)
+        height = _positive(item.get("height"), bootstrap.CAMERA_HEIGHT)
+        rotate = _angle(item.get("rotate"))
+        out_width = _out_size(item.get("outWidth"), width)
+        out_height = _out_size(item.get("outHeight"), height)
+        # 输出分辨率与采样分辨率一样，都填**旋转前**的坐标：换朝向不该让下拉菜单
+        # 里的候选跟着变，也不该让已有的输出尺寸变得越界。
         cameras.append(
             CameraConfig(
                 id=camera_id,
                 label=str(item.get("label") or "").strip() or camera_id.rsplit("/", 1)[-1],
                 backend=backend,
-                width=_positive(item.get("width"), bootstrap.CAMERA_WIDTH),
-                height=_positive(item.get("height"), bootstrap.CAMERA_HEIGHT),
-                rotate=_angle(item.get("rotate")),
+                width=width,
+                height=height,
+                rotate=rotate,
                 directory=str(item.get("dir") or ""),
+                out_width=out_width,
+                out_height=out_height,
                 fov=_fov(item.get("fov")),
                 k1=_coef(item.get("k1")),
                 k2=_coef(item.get("k2")),
@@ -134,7 +157,10 @@ def parse_cameras(raw):
                 k4=_coef(item.get("k4")),
                 pan_x=_pan(item.get("panX")),
                 pan_y=_pan(item.get("panY")),
-                zoom=_zoom(item.get("zoom")),
+                scale=_scale(item.get("scale"), width, height, out_width, out_height),
+                pitch=_tilt(item.get("pitch"), MAX_PITCH),
+                yaw=_tilt(item.get("yaw"), MAX_YAW),
+                roll=_tilt(item.get("roll"), MAX_ROLL),
             )
         )
     return cameras
@@ -150,8 +176,6 @@ def parse_layers(raw, camera_ids):
         raise ValueError(f"柜层配置不是合法 JSON: {exc}") from exc
     if not isinstance(items, list) or not items:
         raise ValueError("至少要有一层")
-    if len(items) > MAX_LAYERS:
-        raise ValueError(f"最多 {MAX_LAYERS} 层，现在有 {len(items)} 层")
 
     layers = []
     seen = set()
@@ -189,6 +213,15 @@ def _positive(value, fallback):
     return number if number > 0 else fallback
 
 
+def _out_size(value, limit):
+    """输出分辨率；0 表示跟采样一样大。比采样还大没有意义，截回去。"""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return min(number, limit) if number > 0 else 0
+
+
 def _angle(value):
     try:
         number = int(value) % 360
@@ -198,12 +231,12 @@ def _angle(value):
 
 
 def _fov(value):
-    """对角线视角；0 表示不矫正。"""
+    """对角线视角；0 表示不矫正，超过上限按上限算。"""
     try:
         number = float(value)
     except (TypeError, ValueError):
         return 0.0
-    return number if 0 < number <= 180 else 0.0
+    return max(0.0, min(MAX_FOV, number))
 
 
 def _coef(value):
@@ -212,7 +245,6 @@ def _coef(value):
         return float(value)
     except (TypeError, ValueError):
         return 0.0
-
 def _pan(value):
     """画面位置，-1 到 1。越界就截到边上。"""
     try:
@@ -222,10 +254,28 @@ def _pan(value):
     return max(-1.0, min(1.0, number))
 
 
-def _zoom(value):
-    """取景框占画布的比例倒数，1 到 4；4 是 1:1 采样。"""
+def _tilt(value, limit):
+    """透视角度，单位度。越界就截到 limit。"""
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return 4.0
-    return max(1.0, min(4.0, number)) if number else 4.0
+        return 0.0
+    return max(-limit, min(limit, number))
+
+
+def _scale(value, width, height, out_w, out_h):
+    """取景框相对输出分辨率的倍数，1 是 1:1 采样；上限是框铺满画布。"""
+    limit = scale_limit(width, height, out_w, out_h)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return max(1.0, min(limit, number)) if number > 0 else 1.0
+
+
+def scale_limit(width, height, out_w, out_h):
+    """画布容得下的最大框：宽高两边都要装得下，取更紧的那个。"""
+    return min(
+        CANVAS_SCALE * width / (out_w or width),
+        CANVAS_SCALE * height / (out_h or height),
+    )

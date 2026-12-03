@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from server.api.schemas import MaintenanceRequest, NetworkSwitch, SaveSettingsRequest
 from server.kernel.objects import (
     CameraListOut,
+    CameraSizesOut,
     LayerListOut,
     NetworkState,
     SaveSettingsResult,
@@ -43,6 +44,10 @@ def build(settings: SettingsService) -> APIRouter:
     @router.get("/api/cameras", response_model=CameraListOut)
     def cameras():
         return settings.cameras()
+
+    @router.get("/api/cameras/sizes", response_model=CameraSizesOut)
+    def camera_sizes(id: str):
+        return settings.camera_sizes(id)
 
     @router.get("/api/layers", response_model=LayerListOut)
     def layers():

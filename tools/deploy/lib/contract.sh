@@ -21,6 +21,11 @@ cmd_contract() {
     log "生成前端类型"
     ( cd "$FRONTEND" && npm run --silent gen:api ) || die "生成前端类型失败"
 
+    # vite 只剥类型不校验；不带 --force 时 tsc -b 还会读增量缓存跳过检查，
+    # 类型错误会一路带到线上（表现为打开页面白屏）
+    log "前端类型检查"
+    ( cd "$FRONTEND" && npx tsc -b --force ) || die "前端类型检查不通过"
+
     log "构建前端单页"
     ( cd "$FRONTEND" && node tools/build-standalone.mjs wine-cooler ) || die "构建前端失败"
 }

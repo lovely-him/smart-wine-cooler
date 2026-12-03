@@ -133,3 +133,222 @@ def test_pan_shifts_the_view():
     centered = lens.undistort(img, 160)
     shifted = lens.undistort(img, 160, pan_x=1.0)
     assert float(np.asarray(centered).mean()) > float(np.asarray(shifted).mean())
+
+
+# ── 输出尺寸与画布语义 ──
+def black_ratio(img):
+    return 1 - (np.asarray(img.convert("RGB")).max(axis=2) > 0).mean()
+
+
+def test_output_size_is_independent():
+    """输出尺寸可以低于源尺寸；同比例时框正好盖住源图，不该有黑边。"""
+    img = Image.new("RGB", SIZE, (200, 200, 200))
+    out = lens.undistort(img, 160, size=(320, 240))
+    assert out.size == (320, 240)
+    assert black_ratio(out) == 0.0
+
+
+def test_frame_follows_output_aspect():
+    """输出换成 16:9 时框跟着变 16:9：不拉伸、不补黑边，只是纵向少取一些。"""
+    blank = Image.new("RGB", SIZE, (255, 255, 255))
+    assert black_ratio(lens.undistort(blank, 120, size=(320, 180))) == 0.0
+
+    square = Image.new("RGB", SIZE, (255, 255, 255))
+    ImageDraw.Draw(square).rectangle([280, 200, 359, 279], fill=(0, 0, 0))
+    arr = np.asarray(lens.undistort(square, 120, size=(320, 180)), dtype=np.float32)
+    grey = arr.mean(axis=2)
+    rows = np.where((grey < 100).any(axis=1))[0]
+    cols = np.where((grey < 100).any(axis=0))[0]
+
+    assert 0.85 < (cols[-1] - cols[0]) / (rows[-1] - rows[0]) < 1.15
+
+
+def test_overview_is_always_four_times_the_source():
+    """fov=0 也要给 4 倍画布：标定坐标按画布算，不能时大时小。"""
+    img = Image.new("RGB", SIZE, (200, 200, 200))
+    canvas = lens.overview(img, 0)
+    arr = np.asarray(canvas)
+
+    assert canvas.size == (SIZE[0] * 4, SIZE[1] * 4)
+    assert arr[0, 0].max() == 0
+    assert arr[arr.shape[0] // 2, arr.shape[1] // 2].mean() > 150
+    assert black_ratio(canvas) > 0.9
+
+
+def test_canvas_without_correction_keeps_source_pixels():
+    """不矫正时画布是直接贴图：那块必须和源图逐像素相同，不能被浮点四舍五入。"""
+    img = gradient()
+    canvas = np.asarray(lens.overview(img, 0))
+    src = np.asarray(img)
+    top = (canvas.shape[0] - src.shape[0]) // 2
+    left = (canvas.shape[1] - src.shape[1]) // 2
+
+    assert np.array_equal(canvas[top : top + src.shape[0], left : left + src.shape[1]], src)
+
+
+def test_canvas_bytes_matches_the_real_canvas():
+    canvas = lens.overview(Image.new("RGB", (320, 240)), 0)
+    assert lens.canvas_bytes(320, 240) == canvas.size[0] * canvas.size[1] * 3
+
+
+@pytest.mark.parametrize("fov", [-1, 181, 200])
+def test_rejects_fov_out_of_range(fov):
+    img = Image.new("RGB", SIZE, (10, 10, 10))
+    with pytest.raises(ValueError):
+        lens.undistort(img, fov)
+    with pytest.raises(ValueError):
+        lens.overview(img, fov)
+
+
+def test_fix_applies_output_size():
+    """out_w/out_h 填的是旋转前的坐标，落盘尺寸随朝向交换。"""
+    img = Image.new("RGB", SIZE, (200, 200, 200))
+    cfg = {"fov": 160, "out_w": 320, "out_h": 240}
+
+    assert lens.fix(img, {**cfg, "rotate": 0}).size == (320, 240)
+    assert lens.fix(img, {**cfg, "rotate": 90}).size == (240, 320)
+
+
+def test_no_correction_crops_instead_of_stretching():
+    """fov=0 换输出比例时按比例裁切：正方形特征不能被拉成矩形。"""
+    img = Image.new("RGB", SIZE, (255, 255, 255))
+    ImageDraw.Draw(img).rectangle([260, 180, 379, 299], fill=(0, 0, 0))
+
+    arr = np.asarray(lens.undistort(img, 0, size=(240, 240)), dtype=np.float32)
+    grey = arr.mean(axis=2)
+    rows = np.where((grey < 100).any(axis=1))[0]
+    cols = np.where((grey < 100).any(axis=0))[0]
+
+    assert 0.9 < (cols[-1] - cols[0]) / (rows[-1] - rows[0]) < 1.1
+
+
+def test_pan_works_without_correction():
+    """视角填 0 也要能偏：取景框跟矫正无关。"""
+    img = Image.new("RGB", SIZE, (255, 255, 255))
+    ImageDraw.Draw(img).rectangle([480, 0, 639, 479], fill=(0, 0, 0))
+    centered = lens.undistort(img, 0, size=(320, 240))
+    shifted = lens.undistort(img, 0, size=(320, 240), pan_x=1.0)
+
+    assert float(np.asarray(centered).mean()) > float(np.asarray(shifted).mean())
+
+
+def test_scale_works_without_correction():
+    """视角填 0 时缩放同样有效：框变宽，方块就变小。"""
+    narrow = lens.undistort(centered_square(), 0, size=(320, 240))
+    wide = lens.undistort(centered_square(), 0, scale=2.0, size=(320, 240))
+
+    assert 70 <= square_width(narrow) <= 90
+    assert 32 <= square_width(wide) <= 48
+
+
+# ── 缩放语义 ──
+def centered_square():
+    img = Image.new("RGB", SIZE, (255, 255, 255))
+    ImageDraw.Draw(img).rectangle([280, 200, 359, 279], fill=(0, 0, 0))
+    return img
+
+
+def square_width(img):
+    cols = np.where((np.asarray(img, dtype=np.float32).mean(axis=2) < 100).any(axis=0))[0]
+    return cols[-1] - cols[0] + 1
+
+
+def test_scale_one_is_one_to_one():
+    """scale=1 时框里一个源像素正好落在一个输出像素上：80px 的方块还是 80px。"""
+    out = lens.undistort(centered_square(), 160, size=(320, 240))
+    assert out.size == (320, 240)
+    assert 70 <= square_width(out) <= 90
+
+
+def test_scale_widens_the_frame():
+    """scale 翻倍 = 框宽翻倍，同样多的输出像素装下两倍范围，方块缩一半。"""
+    out = lens.undistort(centered_square(), 160, scale=2.0, size=(320, 240))
+    assert 32 <= square_width(out) <= 48
+
+
+def test_scale_is_carried_by_fix():
+    img = Image.new("RGB", SIZE, (200, 200, 200))
+    cfg = {"fov": 160, "out_w": 320, "out_h": 240}
+    assert square_width(lens.fix(centered_square(), {**cfg, "scale": 1.0})) > square_width(
+        lens.fix(centered_square(), {**cfg, "scale": 2.0})
+    )
+    assert lens.fix(img, {**cfg, "scale": 2.0}).size == (320, 240)
+
+
+# ── 透视校正 ──
+def line_rows(img, x=320, top=100, bottom=420):
+    column = np.asarray(img.convert("L"), dtype=np.float32)[top:bottom, x]
+    found = np.where(column < 60)[0]
+    return int(found.min()) + top, int(found.max()) + top
+
+
+def line_cols(img, y=240, left=40, right=600):
+    row = np.asarray(img.convert("L"), dtype=np.float32)[y, left:right]
+    found = np.where(row < 60)[0]
+    return int(found.min()) + left, int(found.max()) + left
+
+
+def test_tilt_matrix_is_identity_at_zero():
+    assert lens.tilt_matrix(0, 0, 0) is None
+
+
+def test_tilt_zero_leaves_result_alone():
+    plain = lens.undistort(centered_square(), 160, size=(320, 240))
+    zero = lens.undistort(centered_square(), 160, pitch=0, yaw=0, roll=0, size=(320, 240))
+    assert np.array_equal(np.asarray(plain), np.asarray(zero))
+
+
+def test_pitched_up_lifts_the_content():
+    """正俯仰 = 抬头：抬头时源图内容整体往上走，画布窗口跟着上移（偏移为负）。"""
+    coeffs = (0.0, 0.0, 0.0, 0.0)
+    up = lens.canvas_offset(SIZE[0], SIZE[1], 160.0, coeffs, 10.0, 0.0, 0.0)
+    down = lens.canvas_offset(SIZE[0], SIZE[1], 160.0, coeffs, -10.0, 0.0, 0.0)
+    assert up[1] < -20
+    assert down[1] > 20
+
+
+def test_tilt_is_carried_by_fix():
+    cfg = {"fov": 160, "out_w": 320, "out_h": 240}
+    level = lens.fix(centered_square(), cfg)
+    tilted = lens.fix(centered_square(), {**cfg, "pitch": 15.0})
+    assert not np.array_equal(np.asarray(level), np.asarray(tilted))
+
+
+# ── 画布偏移 ──
+BOARD = (1280, 720, 133.5, (0.055, 0.0, 0.0, 0.0))
+
+
+def test_canvas_offset_is_zero_without_tilt():
+    width, height, fov, coeffs = BOARD
+    assert lens.canvas_offset(width, height, fov, coeffs, 0.0, 0.0, 0.0) == (0.0, 0.0)
+
+
+def test_canvas_offset_brings_content_back_into_the_canvas():
+    """板载那台俯仰 -45.7° 的镜头：偏移之后四条边中点都落在 4 倍画布里。"""
+    width, height, fov, coeffs = BOARD
+    tilt = (-45.7, -0.4, 0.4)
+    offset_x, offset_y = lens.canvas_offset(width, height, fov, coeffs, *tilt)
+    assert offset_y > 0
+    matrix = np.asarray(lens.tilt_matrix(*tilt), dtype=np.float64)
+    f = lens.focal(width, height, fov)
+    for dx, dy in (
+        (0.0, -height / 2),
+        (0.0, height / 2),
+        (-width / 2, 0.0),
+        (width / 2, 0.0),
+    ):
+        u, v = lens._frontal(dx, dy, f, coeffs, matrix)
+        assert abs(u - offset_x) <= 2 * width
+        assert abs(v - offset_y) <= 2 * height
+
+
+def test_output_center_matches_the_canvas_center():
+    """出图和画布走的是同一套坐标：pan=0 时出图正好是画布正中那一块。"""
+    fov = 150.0
+    img = gradient()
+    out = np.asarray(lens.undistort(img, fov, pitch=30.0), dtype=np.float32)
+    canvas = np.asarray(lens.overview(img, fov, pitch=30.0), dtype=np.float32)
+    top = (canvas.shape[0] - SIZE[1]) // 2
+    left = (canvas.shape[1] - SIZE[0]) // 2
+    crop = canvas[top : top + SIZE[1], left : left + SIZE[0]]
+    assert np.abs(out - crop).mean() < 2.0

@@ -319,7 +319,7 @@
                   "kind": "cameras",
                   "label": "摄像头",
                   "options": [],
-                  "value": "[{\"id\": \"/dev/v4l/by-id/usb-ALC-251223-CX_USB_Camera_01.00.00-video-index0\", \"label\": \"摄像头 1\", \"backend\": \"image_dir\", \"width\": 1280, \"height\": 720, \"rotate\": 0, \"dir\": \"/home/him/him/linux/rv1106_camera/data/samples/layer1\", \"fov\": 0.0, \"k1\": 0.0, \"k2\": 0.0, \"k3\": 0.0, \"k4\": 0.0, \"panX\": 0.0, \"panY\": 0.0, \"zoom\": 4.0}]"
+                  "value": "[{\"id\": \"/dev/v4l/by-id/usb-ALC-251223-CX_USB_Camera_01.00.00-video-index0\", \"label\": \"摄像头 1\", \"backend\": \"image_dir\", \"width\": 1280, \"height\": 720, \"rotate\": 0, \"dir\": \"/home/him/him/linux/rv1106_camera/data/samples/layer1\", \"outWidth\": 0, \"outHeight\": 0, \"fov\": 0.0, \"k1\": 0.0, \"k2\": 0.0, \"k3\": 0.0, \"k4\": 0.0, \"panX\": 0.0, \"panY\": 0.0, \"scale\": 1.0, \"pitch\": 0.0, \"yaw\": 0.0, \"roll\": 0.0}]"
                 }
               ],
               "danger": true,
