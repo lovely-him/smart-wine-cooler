@@ -45,7 +45,7 @@ def read(path: Path) -> str:
 
 
 def page_files(wiki: Path) -> dict[str, Path]:
-    """页代码 → 文件。文件名形如 flow-02-OBS-观察.md / cross-04-TM-....md"""
+    """页代码 → 文件。文件名中段就是页代码，前后是类别与标题。"""
     pages = {}
     for path in sorted(wiki.glob("*.md")):
         parts = path.name.split("-")
@@ -143,7 +143,7 @@ def check_feature_ids(wiki: Path) -> tuple[int, list[dict]]:
 
 
 def check_section_refs(wiki: Path) -> tuple[int, list[dict]]:
-    """`CODE §N` 与 `§N.M` 必须指向存在的节。"""
+    """页代码后面的节号必须指向确实存在的节。"""
     pages = page_files(wiki)
     sections = {code: set(HEADING_NO.findall(read(path))) for code, path in pages.items()}
 

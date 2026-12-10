@@ -14,7 +14,7 @@ import sys
 try:
     from rknn.api import RKNN
 except ImportError as exc:
-    print(f"[FAIL] 缺少 {exc.name}，请用 tools/.venv 运行，或先执行 tools/setup 安装", file=sys.stderr)
+    print(f"[FAIL] 缺少 {exc.name}，请先装依赖：tools/.venv/bin/pip install -r tools/requirements.txt", file=sys.stderr)
     sys.exit(1)
 
 # ── 路径与常量 ──

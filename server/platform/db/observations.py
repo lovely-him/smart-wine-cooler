@@ -4,8 +4,6 @@
 这三样只追加：这里没有任何更新或修改已落库内容的入口。
 """
 
-from datetime import datetime
-
 from . import sequence
 
 
@@ -95,19 +93,6 @@ def previous_observation(db, observation_id):
         (observation_id,),
     ).fetchone()
     return _hydrate(db, row) if row else None
-
-
-def observations_before(db, cutoff):
-    """开始时间早于 cutoff 的观察 id。字符串时间戳先解析再比，避免时区与格式坑。"""
-    result = []
-    for row in db.conn.execute("SELECT id, started_at FROM observation ORDER BY id").fetchall():
-        try:
-            started = datetime.fromisoformat(row["started_at"])
-        except ValueError:
-            continue
-        if started < cutoff:
-            result.append(row["id"])
-    return result
 
 
 def delete_observations(db, ids):

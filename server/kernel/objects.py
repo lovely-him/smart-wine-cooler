@@ -139,22 +139,12 @@ class Snapshot(Model):
     live: LiveStatus
 
 
-class ObservationPage(Model):
-    items: list[Observation] = []
-    next_before_id: int | None = None
-
-
 class HistoryPage(Model):
     """历史时间线上的一页：三类记录合起来按序号倒排取前 N 条。"""
 
     observations: list[Observation] = []
     checkpoints: list[Checkpoint] = []
     changes: list[ChangeRecord] = []
-    next_before_id: int | None = None
-
-
-class ChangePage(Model):
-    items: list[ChangeRecord] = []
     next_before_id: int | None = None
 
 
@@ -289,7 +279,6 @@ __all__ = [
     "Category",
     "CategoryRef",
     "ChangeItem",
-    "ChangePage",
     "ChangeRecord",
     "Checkpoint",
     "CheckpointLayer",
@@ -303,7 +292,6 @@ __all__ = [
     "LiveStatus",
     "NetworkState",
     "Observation",
-    "ObservationPage",
     "SaveSettingsResult",
     "SettingChangeOut",
     "SettingControlOut",

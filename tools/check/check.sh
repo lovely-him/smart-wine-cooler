@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # 用法: tools/check/check.sh <子命令>
-#   quick    语法、导入与分层自检（秒级，改完就绪跑这个）
+#   quick    语法、导入与依赖方向自检（秒级，改完就绪跑这个）
 #   docs     文档自检（配置编号对账、功能编号与跨页引用；改 wiki 就跑）
 #   unit     单元测试（server/tests 存在时才真跑）
 #   baseline 接口快照：全部用例的状态码与响应体与 golden 逐条比对
 #   all      quick + docs + unit + baseline
+#   --json [仓库根]  给规范技能调用：stdout 打合并后的 findings，跑通即 0
 #
 # 用 server/.venv，可用 PY=... 覆盖
 # 退出码: 0 通过 / 1 不通过 / 2 环境或参数问题
@@ -18,8 +19,10 @@ PKG=$ROOT/server
 TESTS=$PKG/tests
 DOCS=$HERE/lib/docs_links.py
 LAYERS=$HERE/lib/layers.py
-SHAPE=$HERE/lib/scripts_shape.py
-REFS=$HERE/lib/comment_refs.py
+TOOL_ENTRY=$HERE/lib/tool_entry.py
+DEPS=$HERE/lib/deps.py
+NAMES=$HERE/lib/no_vague_names.py
+REPORT=$HERE/lib/_report.py
 BASELINE=$ROOT/tools/baseline/run.sh
 
 # ── 函数 ──
@@ -63,12 +66,20 @@ if failed:
 print(f"  已导入 {len(names)} 个模块")
 EOF
     log "分层依赖"
-    "$PY" "$LAYERS" "$ROOT" || die "依赖方向不对：下层不许 import 上层（分层表在 docs/impl/代码结构.md）"
-    log "工具目录与脚本形态"
-    "$PY" "$SHAPE" "$ROOT" || die "工具目录或脚本形态不符合规范"
-    log "代码里的文档节号引用"
-    "$PY" "$REFS" "$ROOT" || die "代码里用节号引用了别处文档"
+    "$PY" "$LAYERS" "$ROOT" || die "依赖方向不对：下层不许 import 层号更大的层"
+    log "工具目录入口"
+    "$PY" "$TOOL_ENTRY" "$ROOT" || die "有一个工具目录没有 .sh 入口"
+    log "依赖就地声明"
+    "$PY" "$DEPS" "$ROOT" || die "有目录用了第三方包却没声明依赖"
+    log "文件名说明职责"
+    "$PY" "$NAMES" "$ROOT" || die "有文件用了 utils / common 这类读不出职责的名字"
     log "通过"
+}
+
+cmd_json() {
+    require_python
+    local root=${1:-$ROOT}
+    "$PY" "$REPORT" "$root" || die "有检查脚本自身出错"
 }
 
 cmd_docs() {
@@ -104,6 +115,7 @@ main() {
         docs)    cmd_docs ;;
         unit)    cmd_unit ;;
         baseline) cmd_baseline ;;
+        --json)  cmd_json "${1:-}" ;;
         all)     cmd_quick; cmd_docs; cmd_unit; cmd_baseline ;;
         help | -h | --help) usage ;;
         *)       die "未知子命令: $sub（用 --help 看用法）" ;;

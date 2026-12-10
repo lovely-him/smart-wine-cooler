@@ -6,7 +6,7 @@
 - **产品怎么设计**：`docs/smart-wine-cooler-wiki/`（独立仓库，不入库）
 - **代码怎么组织**：[`docs/impl/代码地图.md`](docs/impl/代码地图.md)、[`docs/impl/代码结构.md`](docs/impl/代码结构.md)
 - **选型与实现约定**：[`docs/impl/`](docs/impl/)
-- **约束清单**：[`CONVENTIONS.md`](CONVENTIONS.md)
+- **约束清单**：[`docs/impl/工程规则.md`](docs/impl/工程规则.md)
 
 ## 目录
 
@@ -15,7 +15,7 @@
 | `server/` | 服务端：采集、识别、观察与提交管线、HTTP 接口、配置与库 |
 | `frontend/` | 网页客户端（子模块，跟踪 `wine-cooler` 分支，只在宿主机构建） |
 | `tools/deploy/` | 部署：导出契约、构建前端、同步到板子、装 systemd unit |
-| `tools/check/` | 回归入口：语法与导入自检、分层依赖、文档编号对账、单元测试 |
+| `tools/check/` | 回归入口：语法与导入、分层依赖、工具目录入口、依赖声明、文件名、文档编号、单元测试 |
 | `tools/baseline/` | 接口回归快照：全部用例的状态码与响应体与 `golden.json` 逐条比对 |
 | `.githooks/` | 提交前自动跑全量检查（装一次：`git config core.hooksPath .githooks`） |
 | `tools/convert/` | 模型准备：`convert.sh augment` 造校准图、`convert.sh rknn` 转板端模型 |
