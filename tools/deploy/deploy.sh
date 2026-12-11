@@ -6,6 +6,9 @@
 #   deps                在板子上安装依赖
 #   install-service     装 systemd unit 并设为开机自启
 #   uninstall-service   移除 systemd unit
+#   install-monitor     装内存监控 timer（每分钟采样，不驻留进程）
+#   uninstall-monitor   移除内存监控 timer（采样数据保留）
+#   monitor [--hours N] 看内存走势报告，默认回看 24 小时
 #   start / stop / restart
 #   status              看开机启动、运行状态与端口
 #   logs [N]            看 journal 日志，默认 60 行
@@ -60,6 +63,8 @@ main() {
     . "$LIB/sync.sh"
     # shellcheck source=lib/service.sh
     . "$LIB/service.sh"
+    # shellcheck source=lib/monitor.sh
+    . "$LIB/monitor.sh"
 
     local sub=${1:-}
     [ -n "$sub" ] || usage
@@ -78,6 +83,9 @@ main() {
         deps)              cmd_deps ;;
         install-service)   cmd_install_service ;;
         uninstall-service) cmd_uninstall_service ;;
+        install-monitor)   cmd_install_monitor ;;
+        uninstall-monitor) cmd_uninstall_monitor ;;
+        monitor)           cmd_monitor "$@" ;;
         start)             cmd_start ;;
         stop)              cmd_stop ;;
         restart)           cmd_restart ;;

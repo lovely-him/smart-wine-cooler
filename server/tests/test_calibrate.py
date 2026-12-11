@@ -132,3 +132,13 @@ def test_solve_tilt_rejects_bad_input():
         calibrate.solve_tilt(points, QUAD_W, QUAD_H, 0.0)
     with pytest.raises(ValueError):
         calibrate.solve_tilt(points[:3], QUAD_W, QUAD_H, QUAD_FOV)
+
+
+def test_mirroring_the_lines_does_not_change_the_solution():
+    """镜像画面后重新画线，解出来的 fov/k 应该一样——径向对称量对镜像不变。"""
+    lines = make_lines(160.0, -0.05, seen_fov=180.0, seen_k1=0.0)
+    base = calibrate.solve(lines, WIDTH, HEIGHT, 180.0, 0.0)
+    mirrored = [[(-x, y) for x, y in line] for line in lines]
+    flipped = calibrate.solve(mirrored, WIDTH, HEIGHT, 180.0, 0.0)
+    assert flipped["fov"] == pytest.approx(base["fov"], abs=0.05)
+    assert flipped["k1"] == pytest.approx(base["k1"], abs=0.005)

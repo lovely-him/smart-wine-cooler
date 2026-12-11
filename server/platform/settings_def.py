@@ -50,7 +50,7 @@ SETTINGS: tuple[SettingDef, ...] = (
         label="柜层",
     ),
     SettingDef("cam.warmup", "cam", "number", 0, label="开拍前等几秒"),
-    SettingDef("cam.batch", "cam", "number", 10, label="一次抓几帧"),
+    SettingDef("cam.batch", "cam", "number", 3, label="一次抓几帧"),
     SettingDef("cam.skip", "cam", "number", 4, label="丢弃开头几帧"),
     # ── TRIG 触发 ──
     SettingDef("trig.door_enabled", "trig", "switch", False, label="启用门磁 / 按键"),

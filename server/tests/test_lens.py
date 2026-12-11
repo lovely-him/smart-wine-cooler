@@ -191,6 +191,32 @@ def test_canvas_bytes_matches_the_real_canvas():
     assert lens.canvas_bytes(320, 240) == canvas.size[0] * canvas.size[1] * 3
 
 
+def test_overview_divisor_shrinks_the_output_without_moving_the_frame():
+    """预览降分辨率：边长按 divisor 缩，取景范围（黑边比例）不变。"""
+    img = gradient()
+    full = lens.overview(img, 160, divisor=1)
+    small = lens.overview(img, 160, divisor=4)
+
+    assert full.size == (SIZE[0] * 4, SIZE[1] * 4)
+    assert small.size == SIZE
+    assert abs(black_ratio(full) - black_ratio(small)) < 0.05
+
+
+def test_uncorrected_canvas_keeps_the_source_at_a_quarter_wide():
+    """fov=0 时源图恒占画布 1/4 宽高（前端取景框的数学依赖它），降分辨率也不能变。"""
+    img = Image.new("RGB", SIZE, (200, 200, 200))
+    full = lens.overview(img, 0)
+    small = lens.overview(img, 0, divisor=4)
+
+    assert small.size == SIZE
+    assert abs(black_ratio(full) - black_ratio(small)) < 0.05
+
+
+def test_canvas_bytes_follows_the_divisor():
+    assert lens.canvas_bytes(320, 240) == 320 * 4 * 240 * 4 * 3
+    assert lens.canvas_bytes(320, 240, 4) == 320 * 240 * 3
+
+
 @pytest.mark.parametrize("fov", [-1, 181, 200])
 def test_rejects_fov_out_of_range(fov):
     img = Image.new("RGB", SIZE, (10, 10, 10))
@@ -352,3 +378,51 @@ def test_output_center_matches_the_canvas_center():
     left = (canvas.shape[1] - SIZE[0]) // 2
     crop = canvas[top : top + SIZE[1], left : left + SIZE[0]]
     assert np.abs(out - crop).mean() < 2.0
+
+
+def corner_marked():
+    """一张上下左右都不对称的图：任何翻转或旋转都能分辨出来。"""
+    img = Image.new("RGB", (6, 4), (0, 0, 0))
+    img.putpixel((0, 0), (255, 0, 0))
+    return img
+
+
+def test_orient_without_mirror_or_rotate_keeps_the_image():
+    img = corner_marked()
+    assert np.array_equal(np.asarray(lens.orient(img, {})), np.asarray(img))
+
+
+def test_vertical_mirror_flips_top_and_bottom():
+    img = corner_marked()
+    out = lens.orient(img, {"mirror": "vertical"})
+    assert out.getpixel((0, out.height - 1)) == (255, 0, 0)
+    assert out.getpixel((0, 0)) == (0, 0, 0)
+
+
+def test_horizontal_mirror_flips_left_and_right():
+    img = corner_marked()
+    out = lens.orient(img, {"mirror": "horizontal"})
+    assert out.getpixel((out.width - 1, 0)) == (255, 0, 0)
+    assert out.getpixel((0, 0)) == (0, 0, 0)
+
+
+def test_both_mirrors_equal_a_half_turn():
+    img = corner_marked()
+    both = lens.orient(img, {"mirror": "both"})
+    turned = lens.orient(img, {"rotate": 180})
+    assert np.array_equal(np.asarray(both), np.asarray(turned))
+
+
+def test_mirror_runs_before_rotation():
+    img = corner_marked()
+    out = lens.orient(img, {"mirror": "horizontal", "rotate": 90})
+    expected = img.transpose(Image.FLIP_LEFT_RIGHT).rotate(90, expand=True)
+    reverse_order = img.rotate(90, expand=True).transpose(Image.FLIP_LEFT_RIGHT)
+    assert np.array_equal(np.asarray(out), np.asarray(expected))
+    assert not np.array_equal(np.asarray(out), np.asarray(reverse_order))
+
+
+def test_unknown_mirror_falls_back_to_no_mirror():
+    img = corner_marked()
+    out = lens.orient(img, {"mirror": "diagonal"})
+    assert np.array_equal(np.asarray(out), np.asarray(img))

@@ -1,0 +1,9 @@
+[Unit]
+Description=Wine Cooler 内存采样
+
+[Service]
+Type=oneshot
+User=@RUN_USER@
+ExecStart=@MONITOR@ sample
+Nice=10
+IOSchedulingClass=idle

@@ -145,3 +145,18 @@ def test_tilt_survives_dump_round_trip():
     raw = cameras_json({"id": "cam", "pitch": 12.5, "yaw": -8.0, "roll": 3.0})
     cameras = layers.parse_cameras(raw)
     assert layers.parse_cameras(layers.dump_cameras(cameras)) == cameras
+
+
+def test_mirror_defaults_to_none_and_round_trips():
+    cameras = layers.parse_cameras(cameras_json({"id": "cam", "label": "c"}))
+    assert cameras[0].mirror == "none"
+
+    raw = cameras_json({"id": "cam", "label": "c", "mirror": "both"})
+    parsed = layers.parse_cameras(raw)
+    assert parsed[0].mirror == "both"
+    assert json.loads(layers.dump_cameras(parsed))[0]["mirror"] == "both"
+
+
+def test_unknown_mirror_falls_back_to_none():
+    cameras = layers.parse_cameras(cameras_json({"id": "cam", "label": "c", "mirror": "斜着"}))
+    assert cameras[0].mirror == "none"

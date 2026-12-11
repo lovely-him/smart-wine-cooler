@@ -52,6 +52,7 @@ class CapturePlan:
         cfg = {key: self._config.get(f"judge.{key}") for key in STABILITY_KEYS}
         cfg["grab_batch"] = int(self._config.get("cam.batch"))
         cfg["rotate"] = camera.rotate
+        cfg["mirror"] = camera.mirror
         cfg["out_w"] = camera.out_width
         cfg["out_h"] = camera.out_height
         cfg["fov"] = camera.fov

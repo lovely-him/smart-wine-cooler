@@ -5,6 +5,7 @@
 """
 
 import io
+import math
 import threading
 import time
 
@@ -20,6 +21,8 @@ JPEG_QUALITY = 82
 WARMUP_SKIP = 12
 LIGHT_SETTLE = 0.4
 CANVAS_MEMORY_SHARE = 0.6
+# 预览是给人看参数效果的，不需要 4 倍画布那么细：出图长边封顶，按整数倍降。
+MAX_PREVIEW_WIDTH = 4096
 
 
 class LensGeometry(BaseModel):
@@ -28,6 +31,7 @@ class LensGeometry(BaseModel):
     width: int = 1280
     height: int = 720
     rotate: int = 0
+    mirror: str = "none"
     fov: float = 0
     k1: float = 0
     k2: float = 0
@@ -101,8 +105,8 @@ def _available_bytes():
     return 0
 
 
-def _check_canvas_memory(width, height):
-    need = lens.canvas_bytes(width, height)
+def _check_canvas_memory(width, height, divisor):
+    need = lens.canvas_bytes(width, height, divisor)
     room = int(_available_bytes() * CANVAS_MEMORY_SHARE)
     if room and need > room:
         raise HTTPException(
@@ -112,6 +116,12 @@ def _check_canvas_memory(width, height):
                 f"板子只剩 {room // 2**20} MB 可用，请调低采样或输出"
             ),
         )
+
+
+def _preview_divisor(width, height):
+    """出图长边不超过 MAX_PREVIEW_WIDTH；坐标仍是画布坐标，与这个值无关。"""
+    longest = max(width, height) * lens.CANVAS_SCALE
+    return max(1, math.ceil(longest / MAX_PREVIEW_WIDTH))
 
 
 def _frame_size(request):
@@ -135,10 +145,9 @@ def _frontal(request, points, frame_w, frame_h):
     )
 
 
-def _render(request, frame):
-    """先转安装方向，再画整张画布——和采集流程同一条流水线。"""
-    if request.rotate:
-        frame = frame.rotate(request.rotate, expand=True)
+def _render(request, frame, divisor):
+    """先摆正画面（镜像 + 安装方向），再画整张画布——和采集流程走同一个函数。"""
+    frame = lens.orient(frame, {"mirror": request.mirror, "rotate": request.rotate})
     return lens.overview(
         frame,
         request.fov,
@@ -149,6 +158,7 @@ def _render(request, frame):
         request.pitch,
         request.yaw,
         request.roll,
+        divisor,
     )
 
 
@@ -157,9 +167,11 @@ def build_preview_router(hardware, is_observing):
 
     @router.post("/api/cameras/preview")
     def preview(request: PreviewRequest):
-        _check_canvas_memory(request.width, request.height)
+        frame_w, frame_h = _frame_size(request)
+        divisor = _preview_divisor(frame_w, frame_h)
+        _check_canvas_memory(frame_w, frame_h, divisor)
         try:
-            image = _render(request, _frame(request, hardware, is_observing))
+            image = _render(request, _frame(request, hardware, is_observing), divisor)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"取不到画面: {exc}") from exc
 

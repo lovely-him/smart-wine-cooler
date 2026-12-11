@@ -12,6 +12,7 @@ from . import bootstrap
 
 BACKENDS = ("v4l2", "image_dir")
 ANGLES = (0, 90, 180, 270)
+MIRRORS = ("none", "vertical", "horizontal", "both")
 CANVAS_SCALE = 4.0
 MAX_FOV = 180.0
 MAX_PITCH = 70.0
@@ -27,6 +28,7 @@ class CameraConfig:
     width: int
     height: int
     rotate: int
+    mirror: str = "none"
     directory: str = ""
     out_width: int = 0
     out_height: int = 0
@@ -58,6 +60,7 @@ def default_camera():
         width=bootstrap.CAMERA_WIDTH,
         height=bootstrap.CAMERA_HEIGHT,
         rotate=0,
+        mirror="none",
         directory=str(bootstrap.CAMERA_IMAGE_DIR),
     )
 
@@ -72,6 +75,7 @@ def dump_cameras(cameras):
                 "width": camera.width,
                 "height": camera.height,
                 "rotate": camera.rotate,
+                "mirror": camera.mirror,
                 "dir": camera.directory,
                 "outWidth": camera.out_width,
                 "outHeight": camera.out_height,
@@ -135,6 +139,7 @@ def parse_cameras(raw):
         width = _positive(item.get("width"), bootstrap.CAMERA_WIDTH)
         height = _positive(item.get("height"), bootstrap.CAMERA_HEIGHT)
         rotate = _angle(item.get("rotate"))
+        mirror = _mirror(item.get("mirror"))
         out_width = _out_size(item.get("outWidth"), width)
         out_height = _out_size(item.get("outHeight"), height)
         # 输出分辨率与采样分辨率一样，都填**旋转前**的坐标：换朝向不该让下拉菜单
@@ -147,6 +152,7 @@ def parse_cameras(raw):
                 width=width,
                 height=height,
                 rotate=rotate,
+                mirror=mirror,
                 directory=str(item.get("dir") or ""),
                 out_width=out_width,
                 out_height=out_height,
@@ -228,6 +234,11 @@ def _angle(value):
     except (TypeError, ValueError):
         return 0
     return number if number in ANGLES else 0
+
+
+def _mirror(value):
+    text = str(value or "").strip().lower()
+    return text if text in MIRRORS else "none"
 
 
 def _fov(value):

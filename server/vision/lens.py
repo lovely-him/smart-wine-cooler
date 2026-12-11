@@ -163,7 +163,7 @@ def undistort(
     ):
         return img
 
-    src = np.asarray(img.convert("RGB"), dtype=np.float32)
+    src = np.asarray(img.convert("RGB"))
     canvas_w = width * CANVAS_SCALE
     canvas_h = height * CANVAS_SCALE
     span_w = float(out_w) * scale
@@ -187,31 +187,47 @@ def undistort(
     return _to_image(warped)
 
 
-def overview(img, fov, k1=0.0, k2=0.0, k3=0.0, k4=0.0, pitch=0.0, yaw=0.0, roll=0.0):
-    """完整矫正画布：输出恒为源图的 4 倍，坐标以源像素为单位。
+def overview(
+    img,
+    fov,
+    k1=0.0,
+    k2=0.0,
+    k3=0.0,
+    k4=0.0,
+    pitch=0.0,
+    yaw=0.0,
+    roll=0.0,
+    divisor=1,
+):
+    """完整矫正画布：坐标系恒为源图的 CANVAS_SCALE 倍，出图分辨率按 `divisor` 降。
 
-    标定点线用的就是这张图，坐标系与参数无关：`fov=0` 时源图原样画在正中（占
-    1/4 宽高），其它参数下源图按投影落在画布相应位置，画布尺寸不变。
+    标定点线的坐标就是这个坐标系里的像素，与 `divisor` 无关——它只决定出图多细：
+    `divisor` 为 1 时边长是源图的 4 倍，为 4 时就是源图本身。
+    预览不需要 4 倍分辨率（前端按 CSS 尺寸拉伸显示），所以由调用方按需降。
     """
     fov = _checked_fov(fov)
     width, height = img.size
-    out_w = int(width * CANVAS_SCALE)
-    out_h = int(height * CANVAS_SCALE)
+    divisor = max(1, int(divisor))
+    out_w = max(1, int(width * CANVAS_SCALE / divisor))
+    out_h = max(1, int(height * CANVAS_SCALE / divisor))
 
     if not fov:
         canvas = np.zeros((out_h, out_w, 3), dtype=np.uint8)
-        top = (out_h - height) // 2
-        left = (out_w - width) // 2
-        canvas[top : top + height, left : left + width] = np.asarray(
-            img.convert("RGB"), dtype=np.uint8
-        )
+        box_w = max(1, round(width / divisor))
+        box_h = max(1, round(height / divisor))
+        thumb = img.convert("RGB")
+        if thumb.size != (box_w, box_h):
+            thumb = thumb.resize((box_w, box_h))
+        top = (out_h - box_h) // 2
+        left = (out_w - box_w) // 2
+        canvas[top : top + box_h, left : left + box_w] = np.asarray(thumb)
         return _to_image(canvas)
 
     matrix = tilt_matrix(pitch, yaw, roll)
     offset_x, offset_y = canvas_offset(
         width, height, fov, (k1, k2, k3, k4), pitch, yaw, roll
     )
-    src = np.asarray(img.convert("RGB"), dtype=np.float32)
+    src = np.asarray(img.convert("RGB"))
     return _to_image(
         _warp(
             src,
@@ -262,7 +278,11 @@ def _warp(src, f, coeffs, center, span_w, out_w, out_h, rot=None):
 
 
 def _sample(src, map_x, map_y):
-    """双线性重采样；落到源图外面的像素取黑。"""
+    """双线性重采样；落到源图外面的像素取黑。
+
+    `src` 保持原图的 uint8：整图转 float32 是白拷一份（3840×3104 就要 143MB），
+    真正需要浮点运算的只有每块采样到的那一小片。
+    """
     height, width = src.shape[:2]
     x0 = np.floor(map_x).astype(np.int32)
     y0 = np.floor(map_y).astype(np.int32)
@@ -275,8 +295,8 @@ def _sample(src, map_x, map_y):
     x1 = x0 + 1
     y1 = y0 + 1
 
-    top = src[y0, x0] * (1.0 - fx) + src[y0, x1] * fx
-    bottom = src[y1, x0] * (1.0 - fx) + src[y1, x1] * fx
+    top = src[y0, x0].astype(np.float32) * (1.0 - fx) + src[y0, x1].astype(np.float32) * fx
+    bottom = src[y1, x0].astype(np.float32) * (1.0 - fx) + src[y1, x1].astype(np.float32) * fx
     blended = top * (1.0 - fy) + bottom * fy
     return blended * inside[..., None]
 
@@ -285,20 +305,45 @@ def _to_image(arr):
     return Image.fromarray(arr, "RGB")
 
 
-def canvas_bytes(width, height):
-    """画一幅画布要多少字节：宽高各放大 CANVAS_SCALE 倍的 RGB。"""
-    return int(width * height * CANVAS_SCALE * CANVAS_SCALE) * 3
+def canvas_bytes(width, height, divisor=1):
+    """画一幅画布要多少字节：宽高各放大 CANVAS_SCALE 倍的 RGB，按 `divisor` 缩。"""
+    divisor = max(1, int(divisor))
+    return int(width * CANVAS_SCALE / divisor) * int(height * CANVAS_SCALE / divisor) * 3
 
 
-def fix(img, cfg):
-    """按采集配置先转安装方向，再纠正镜头畸变。
+MIRROR_TRANSPOSE = {
+    "vertical": Image.Transpose.FLIP_TOP_BOTTOM,
+    "horizontal": Image.Transpose.FLIP_LEFT_RIGHT,
+}
 
-    两步互不知道对方：畸变径向对称，旋转是绕中心的 90° 整数倍，可交换。
-    所以取景框的位置天然就是最终画面的方向，不需要任何坐标换算。
+
+def orient(img, cfg):
+    """按采集配置摆正画面：先镜像，再转安装方向。
+
+    链的顺序定死在这里，观察与预览都调这一个函数——两边各写一遍迟早会不一致。
     """
+    mirror = str(cfg.get("mirror") or "none")
+    if mirror == "both":
+        # 上下 + 左右两次翻转等价于转 180°，分两步写是为了让组合结果精确可预期
+        img = img.transpose(MIRROR_TRANSPOSE["vertical"])
+        img = img.transpose(MIRROR_TRANSPOSE["horizontal"])
+    elif mirror in MIRROR_TRANSPOSE:
+        img = img.transpose(MIRROR_TRANSPOSE[mirror])
+
     rotate = int(cfg.get("rotate") or 0)
     if rotate:
         img = img.rotate(rotate, expand=True)
+    return img
+
+
+def fix(img, cfg):
+    """按采集配置先摆正画面（镜像 + 安装方向），再纠正镜头畸变。
+
+    两步互不知道对方：畸变径向对称，镜像与旋转都绕中心，可交换。
+    所以取景框的位置天然就是最终画面的方向，不需要任何坐标换算。
+    """
+    img = orient(img, cfg)
+    rotate = int(cfg.get("rotate") or 0)
 
     out_w = int(cfg.get("out_w") or 0)
     out_h = int(cfg.get("out_h") or 0)

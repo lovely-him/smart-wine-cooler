@@ -20,8 +20,25 @@ _lock = threading.Lock()
 
 NOISY = ("uvicorn.access",)
 
+POLLING_PATHS = ("/api/logs",)
+
 LEVELS = {"info": logging.INFO, "warn": logging.WARNING, "error": logging.ERROR}
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+class _DropPolling(logging.Filter):
+    """看日志这个动作本身不记日志。
+
+    界面每几秒轮询一次 /api/logs，不拦的话 journald 里绝大多数行都是它自己，
+    真出事时反而翻不到业务日志。挂在 logger 上才能连 journald 一起拦住——
+    挂在 handler 上只挡得住那一个 handler，记录还会流到别处。
+    """
+
+    def filter(self, record):
+        args = record.args
+        if not isinstance(args, tuple) or len(args) < 3:
+            return True
+        return str(args[2]).split("?", 1)[0] not in POLLING_PATHS
 
 
 class _BufferHandler(logging.Handler):
@@ -44,9 +61,11 @@ class _BufferHandler(logging.Handler):
 
 def install():
     root = logging.getLogger()
-    if any(isinstance(handler, _BufferHandler) for handler in root.handlers):
-        return
-    root.addHandler(_BufferHandler())
+    if not any(isinstance(handler, _BufferHandler) for handler in root.handlers):
+        root.addHandler(_BufferHandler())
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, _DropPolling) for item in access.filters):
+        access.addFilter(_DropPolling())
 
 
 def set_level(name):
