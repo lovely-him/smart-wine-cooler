@@ -4,7 +4,7 @@
 量化（INT8）需要一批校准图，等链路稳定后再单独验证，避免首次门禁混入量化误差。
 
 用法:
-    tools/convert/convert.sh rknn --onnx <in.onnx> --out <out.rknn> [--target rk3588] [--quant-img <目录>]
+    tools/convert/convert.sh rknn --onnx <in.onnx> --out <out.rknn> [--target <平台>] [--quant-img <目录>]
 """
 
 import argparse
@@ -18,7 +18,7 @@ except ImportError as exc:
     sys.exit(1)
 
 # ── 路径与常量 ──
-DEFAULT_TARGET = "rk3588"
+DEFAULT_TARGET = os.environ.get("RKNN_TARGET", "rk3566")
 DEFAULT_INPUT = 640
 DEFAULT_INPUT_NAME = "images"
 EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")

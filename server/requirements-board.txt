@@ -1,4 +1,5 @@
 # 仅在板子需要（NPU 推理后端）
-# rknn-toolkit-lite2 通常由厂商镜像预装，装不上时不要强装，先用镜像自带的
+# 版本必须与板上 librknnrt.so 对齐：两块板实测都是 2.3.2。
+# 不钉版本时 pip 会装 2.5.0，与 2.3.2 的运行库混用会加载失败。
 -r requirements.txt
-rknn-toolkit-lite2
+rknn-toolkit-lite2==2.3.2

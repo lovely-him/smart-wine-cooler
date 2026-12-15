@@ -46,9 +46,13 @@ DB_PATH = Path(os.environ.get("DB_PATH") or (DATA_DIR / "app.db"))
 IMAGE_DIR = Path(os.environ.get("IMAGE_DIR") or (DATA_DIR / "images"))
 REFERENCE_DIR = Path(os.environ.get("REFERENCE_DIR") or (DATA_DIR / "refs"))
 
-DETECT_MODEL_RKNN = _path("DETECT_MODEL", "vendor/models/yolov8x_rk3588_fp16.rknn")
+# 模型是按目标平台编译的：rk3588 的 .rknn 在 rk3566 上加载不了。
+# 转换默认值与运行时默认模型名都读这一个开关，换板子只改它（或设同名环境变量）。
+RKNN_TARGET = os.environ.get("RKNN_TARGET", "rk3566")
+
+DETECT_MODEL_RKNN = _path("DETECT_MODEL", f"vendor/models/yolov8x_{RKNN_TARGET}_fp16.rknn")
 DETECT_MODEL_ONNX = _path("DETECT_MODEL_ONNX", "models/yolov8x/yolov8x.onnx")
-EMBED_MODEL_RKNN = _path("EMBED_MODEL", "vendor/models/mobilenetv2_pool_rk3588_fp16.rknn")
+EMBED_MODEL_RKNN = _path("EMBED_MODEL", f"vendor/models/mobilenetv2_pool_{RKNN_TARGET}_fp16.rknn")
 EMBED_MODEL_ONNX = _path("EMBED_MODEL_ONNX", "models/mobilenetv2_pool.onnx")
 
 # 采集设备与画面尺寸：一台设备上固定，不属于用户可调项

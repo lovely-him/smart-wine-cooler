@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用法: tools/convert/convert.sh rknn --onnx <in.onnx> --out <out.rknn> [--target rk3588] [--quant-img <目录>]
+# 用法: tools/convert/convert.sh rknn --onnx <in.onnx> --out <out.rknn> [--target <平台>] [--quant-img <目录>]
 #       tools/convert/convert.sh augment --images <源目录> --pick 1,3,5 --out <输出目录> [--per-image 10]
 #   augment 造 INT8 校准图，rknn 把 ONNX 转成板端模型；两步都在 x86 上跑。
 # 本机配置：PY 可覆盖解释器，默认 tools/.venv
